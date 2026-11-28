@@ -11,3 +11,4 @@ devenv.yaml
 .DS_Store
 .devenv.flake.nix
 .phpunit.result.cache
+composer.lock
