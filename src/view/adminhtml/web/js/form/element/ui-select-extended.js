@@ -4,7 +4,7 @@ define([
 ], function (uiSelect, _) {
     return uiSelect.extend({
         toggleOptionSelected: function (data, index, event) {
-            if(event.target.className === 'group-items-action' && this.multiple) {
+            if (event.target.classList.contains('group-items-action') && this.multiple) {
                 let action = event.target.dataset.action;
                 let activate = action === 'select-all';
                 // Force activate/deactivate the target option
