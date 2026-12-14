@@ -4,62 +4,92 @@ declare(strict_types=1);
 
 namespace RunAsRoot\ProductGridCategoryFilter\Ui\Component\Listing\Column;
 
-use Magento\Catalog\Api\CategoryRepositoryInterface;
-use Magento\Catalog\Model\ProductCategoryList;
-use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
+use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
 use Magento\Framework\View\Element\UiComponent\ContextInterface;
 use Magento\Framework\View\Element\UiComponentFactory;
 use Magento\Ui\Component\Listing\Columns\Column;
+use Magento\Ui\DataProvider\AbstractDataProvider;
 
+/**
+ * Shows the categories each product on the current grid page is assigned to.
+ */
 class Category extends Column
 {
     public function __construct(
         ContextInterface $context,
         UiComponentFactory $uiComponentFactory,
-        private readonly ProductCategoryList $productCategory,
-        private readonly CategoryRepositoryInterface $categoryRepository,
+        private readonly CategoryCollectionFactory $categoryCollectionFactory,
         array $components = [],
         array $data = []
     ) {
         parent::__construct($context, $uiComponentFactory, $components, $data);
     }
 
-    /**
-     * @throws NoSuchEntityException
-     */
     public function prepareDataSource(array $dataSource): array
     {
-        $fieldName = $this->getData('name');
+        if (empty($dataSource['data']['items'])) {
+            return $dataSource;
+        }
 
-        if (isset($dataSource['data']['items'])) {
-            foreach ($dataSource['data']['items'] as &$item) {
-                $productId = (int)$item['entity_id'];
-                $categoryIds = $this->getCategoryIds($productId);
-                $categories = [];
+        $dataProvider = $this->getContext()->getDataProvider();
+        /** @var object|null $products The product grid's collection is EAV, not the documented DB collection. */
+        $products = $dataProvider instanceof AbstractDataProvider ? $dataProvider->getCollection() : null;
+        if (!$products instanceof ProductCollection) {
+            return $dataSource;
+        }
 
-                if (count($categoryIds)) {
-                    foreach ($categoryIds as $categoryId) {
-                        $categoryData = $this->categoryRepository->get($categoryId);
-                        $categories[] = $categoryData->getName();
-                    }
+        // Direct assignments from catalog_category_product, not the anchor index with its parent categories.
+        $products->addCategoryIds();
+        $names = $this->getCategoryNames($products);
+        $fieldName = $this->getName();
+
+        foreach ($dataSource['data']['items'] as &$item) {
+            $product = $products->getItemById($item['entity_id']);
+            $labels = [];
+            foreach ($product ? (array)$product->getCategoryIds() : [] as $categoryId) {
+                if (!isset($names[$categoryId])) {
+                    continue;
                 }
 
-                $item[$fieldName] = implode(',', $categories);
+                $labels[] = $names[$categoryId];
             }
+            sort($labels, SORT_NATURAL | SORT_FLAG_CASE);
+            $item[$fieldName] = implode(', ', $labels);
         }
 
         return $dataSource;
     }
 
-    private function getCategoryIds(int $productId): array
+    /**
+     * Loads the names of all categories on the page in one query, in the grid's store view.
+     *
+     * @return array<int|string, string>
+     */
+    private function getCategoryNames(ProductCollection $products): array
     {
-        $categoryIds = $this->productCategory->getCategoryIds($productId);
-        $category = [];
-
-        if ($categoryIds) {
-            $category = array_unique($categoryIds);
+        $categoryIds = [];
+        foreach ($products->getItems() as $product) {
+            foreach ((array)$product->getCategoryIds() as $categoryId) {
+                $categoryIds[$categoryId] = $categoryId;
+            }
         }
 
-        return $category;
+        if ($categoryIds === []) {
+            return [];
+        }
+
+        $categories = $this->categoryCollectionFactory->create()
+            ->setStoreId((int)$products->getStoreId())
+            ->addIdFilter(array_values($categoryIds))
+            ->addNameToResult();
+
+        $names = [];
+        /** @var \Magento\Catalog\Model\Category $category */
+        foreach ($categories as $category) {
+            $names[$category->getId()] = (string)$category->getName();
+        }
+
+        return $names;
     }
 }
